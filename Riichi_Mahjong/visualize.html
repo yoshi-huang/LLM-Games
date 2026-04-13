@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>三人日麻對局回放</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; min-height: 100vh; }
+
+  header { background: #16213e; padding: 16px 24px; display: flex; align-items: center; gap: 16px; border-bottom: 2px solid #0f3460; flex-wrap: wrap; }
+  header h1 { font-size: 1.4rem; color: #e94560; }
+  #file-input { background: #0f3460; color: #eee; border: 1px solid #e94560; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  #live-btn { background: #0f3460; color: #eee; border: 1px solid #4ade80; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+  #live-btn.active { background: #14532d; border-color: #4ade80; color: #4ade80; }
+  #live-status { font-size: 0.78rem; color: #888; }
+  #live-status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4ade80; margin-right: 4px; animation: blink 1s infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  .main { display: grid; grid-template-columns: 1fr 340px; gap: 0; height: calc(100vh - 60px); }
+
+  /* ── 左側：牌桌 ── */
+  .board { padding: 20px; overflow-y: auto; }
+
+  .step-nav { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+  .step-nav button { background: #0f3460; border: 1px solid #e94560; color: #eee; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; }
+  .step-nav button:hover { background: #e94560; }
+  .step-nav button:disabled { opacity: 0.3; cursor: default; }
+  #step-info { color: #aaa; font-size: 0.85rem; }
+
+  .players-area { display: flex; flex-direction: column; gap: 16px; }
+
+  .player-card { background: #16213e; border: 2px solid #0f3460; border-radius: 10px; padding: 14px; transition: border-color 0.3s; }
+  .player-card.active { border-color: #e94560; }
+  .player-card.winner { border-color: #ffd700; background: #1a1a00; }
+
+  .player-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .player-name { font-weight: bold; font-size: 1rem; color: #e94560; }
+  .player-score { color: #ffd700; font-size: 0.9rem; }
+  .player-model { color: #888; font-size: 0.75rem; }
+  .riichi-badge { background: #e94560; color: white; font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; }
+
+  .hand-label { font-size: 0.75rem; color: #888; margin-bottom: 4px; }
+  .tiles-row { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+
+  .tile { display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 48px; border-radius: 4px; font-size: 0.8rem; font-weight: bold;
+    border: 1px solid rgba(255,255,255,0.2); cursor: default; transition: transform 0.15s; }
+  .tile:hover { transform: translateY(-4px); }
+  .tile.man  { background: #2d1b69; color: #c084fc; border-color: #7c3aed; }
+  .tile.pin  { background: #1e3a5f; color: #60a5fa; border-color: #2563eb; }
+  .tile.sou  { background: #1a3a2a; color: #4ade80; border-color: #16a34a; }
+  .tile.honor { background: #3a2a1a; color: #fb923c; border-color: #ea580c; }
+  .tile.discarded { opacity: 0.5; transform: none; }
+  .tile.just-discarded { border-color: #e94560; box-shadow: 0 0 8px #e94560; }
+  .tile.just-drawn { border-color: #ffd700; box-shadow: 0 0 8px #ffd700; }
+
+  .melds-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .meld { display: flex; gap: 2px; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 4px; }
+  .meld-label { font-size: 0.65rem; color: #888; align-self: flex-end; margin-right: 2px; }
+
+  .discard-pile { margin-top: 8px; }
+  .discard-pile-tiles { display: flex; flex-wrap: wrap; gap: 3px; }
+  .discard-pile .tile { width: 28px; height: 38px; font-size: 0.7rem; }
+
+  /* ── 右側：事件面板 ── */
+  .sidebar { background: #0d1117; border-left: 2px solid #0f3460; display: flex; flex-direction: column; }
+  .sidebar-header { padding: 12px 16px; background: #16213e; font-size: 0.9rem; color: #e94560; border-bottom: 1px solid #0f3460; }
+  .sidebar-controls { padding: 6px 12px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 8px; }
+  .sidebar-controls label { font-size: 0.75rem; color: #888; white-space: nowrap; }
+  .sidebar-controls input[type=range] { flex: 1; accent-color: #e94560; cursor: pointer; }
+  .sidebar-controls span { font-size: 0.75rem; color: #aaa; white-space: nowrap; min-width: 36px; text-align: right; }
+  .event-list { overflow-y: auto; padding: 8px; }
+
+  .event-item { padding: 8px 10px; border-radius: 6px; margin-bottom: 6px; font-size: 0.8rem; cursor: pointer; border: 1px solid transparent; }
+  .event-item:hover { border-color: #0f3460; }
+  .event-item.current { background: #16213e; border-color: #e94560; }
+  .event-item .ev-type { font-weight: bold; margin-bottom: 2px; }
+  .event-item .ev-detail { color: #aaa; font-size: 0.75rem; }
+  .event-item .ev-reasoning { color: #888; font-size: 0.7rem; margin-top: 3px; font-style: italic; border-top: 1px solid #222; padding-top: 3px; }
+
+  .ev-discard .ev-type { color: #60a5fa; }
+  .ev-other_action .ev-type { color: #4ade80; }
+  .ev-round_analysis .ev-type { color: #fb923c; }
+
+  .empty-state { text-align: center; padding: 60px 20px; color: #555; }
+  .empty-state .icon { font-size: 3rem; margin-bottom: 12px; }
+
+  /* 進度條 */
+  .progress-bar { height: 4px; background: #0f3460; }
+  .progress-fill { height: 100%; background: #e94560; transition: width 0.3s; }
+
+  /* 勝利橫幅 */
+  .win-banner { background: linear-gradient(135deg, #1a1a00, #3a3a00); border: 2px solid #ffd700;
+    border-radius: 10px; padding: 16px; margin-bottom: 16px; text-align: center; }
+  .win-banner h2 { color: #ffd700; margin-bottom: 6px; }
+  .win-banner p { color: #aaa; font-size: 0.85rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🀄 三人日麻對局回放</h1>
+  <input type="file" id="file-input" accept=".jsonl" />
+  <span id="file-name" style="color:#888;font-size:0.85rem;"></span>
+  <button id="live-btn" onclick="toggleLive()" style="display:none">⏺ 即時追蹤</button>
+  <span id="live-status"></span>
+</header>
+
+<div class="main">
+  <div class="board" id="board">
+    <div class="empty-state">
+      <div class="icon">🀄</div>
+      <p>請載入 .jsonl 對局記錄檔</p>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-header">📋 事件記錄</div>
+    <div class="sidebar-controls">
+      <label>高度</label>
+      <input type="range" id="sidebar-height-slider" min="100" max="900" value="400" oninput="onSidebarHeightChange(this.value)">
+      <span id="sidebar-height-val">400px</span>
+    </div>
+    <div class="progress-bar"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+    <div class="event-list" id="event-list" style="height:400px;">
+      <div style="color:#555;padding:20px;text-align:center;">載入檔案後顯示</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── 牌面顯示 ──
+const TILE_NAMES = {
+  'E':'東','S':'南','W':'西','N':'北','P':'白','F':'發','C':'中',
+};
+function tileSuit(t) {
+  if ('ESWN PFC'.includes(t)) return 'honor';
+  const s = t.slice(-1);
+  return s === 'm' ? 'man' : s === 'p' ? 'pin' : 'sou';
+}
+function tileLabel(t) {
+  if (TILE_NAMES[t]) return TILE_NAMES[t];
+  return t; // e.g. "5p"
+}
+function makeTile(t, cls = '') {
+  const suit = tileSuit(t);
+  return `<span class="tile ${suit} ${cls}" title="${t}">${tileLabel(t)}</span>`;
+}
+
+// ── 狀態機 ──
+let events = [];
+let stepIdx = 0;
+
+// 玩家狀態快照
+function buildSnapshots(events) {
+  // 初始狀態
+  const players = ['P0','P1','P2'].map(name => ({
+    name, hand: [], melds: [], discards: [], riichi: false, score: 25000, model: ''
+  }));
+  const snapshots = [];
+
+  // 從第一個 discard 事件取 model
+  for (const ev of events) {
+    if (ev.event === 'discard' && ev.model) {
+      const p = players.find(p => p.name === ev.player);
+      if (p && !p.model) p.model = ev.model;
+    }
+  }
+
+  // 快照 0：初始（從第一個 discard 的 hand 推算初始手牌）
+  snapshots.push({ players: deepClone(players), event: null, eventIdx: -1 });
+
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const p = players.find(p => p.name === ev.player);
+
+    if (ev.event === 'discard') {
+      if (p) {
+        // hand 是打牌前的手牌（含剛摸的牌）
+        p.hand = [...(ev.hand || [])];
+        p.model = ev.model || p.model;
+        // 打出的牌
+        if (ev.tile) {
+          p.hand = p.hand.filter((t, idx, arr) => {
+            if (t === ev.tile) { arr.splice(idx, 1, null); return false; }
+            return true;
+          });
+          // 重新從 ev.hand 移除一張 ev.tile
+          const h = [...(ev.hand || [])];
+          const ti = h.indexOf(ev.tile);
+          if (ti !== -1) h.splice(ti, 1);
+          p.hand = h;
+          p.discards.push(ev.tile);
+        }
+      }
+    } else if (ev.event === 'other_action') {
+      if (p && ev.action === 'pon') {
+        // 碰：從手牌移除2張，加入副露
+        const h = [...(ev.hand || p.hand)];
+        p.hand = h;
+        p.melds.push({ type: 'pon', tiles: [ev.discard_tile, ev.discard_tile, ev.discard_tile] });
+        // 移除2張
+        let removed = 0;
+        p.hand = p.hand.filter(t => { if (t === ev.discard_tile && removed < 2) { removed++; return false; } return true; });
+      } else if (p && ev.action === 'kan') {
+        const h = [...(ev.hand || p.hand)];
+        p.hand = h;
+        p.melds.push({ type: 'kan', tiles: [ev.discard_tile, ev.discard_tile, ev.discard_tile, ev.discard_tile] });
+        let removed = 0;
+        p.hand = p.hand.filter(t => { if (t === ev.discard_tile && removed < 3) { removed++; return false; } return true; });
+      }
+    }
+
+    snapshots.push({ players: deepClone(players), event: ev, eventIdx: i });
+  }
+
+  return snapshots;
+}
+
+function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+// ── 渲染 ──
+function renderBoard(snapshot) {
+  const board = document.getElementById('board');
+  if (!snapshot) return;
+
+  const { players, event } = snapshot;
+  let html = '';
+
+  // 勝利橫幅
+  if (event && (event.event === 'win' || (event.event === 'other_action' && event.action === 'ron'))) {
+    html += `<div class="win-banner"><h2>🏆 ${event.player} 胡牌！</h2></div>`;
+  }
+
+  // 步驟導航
+  html += `
+    <div class="step-nav">
+      <button id="btn-first" onclick="goStep(0)">⏮ 開始</button>
+      <button id="btn-prev" onclick="goStep(stepIdx-1)">◀ 上一步</button>
+      <button id="btn-next" onclick="goStep(stepIdx+1)">下一步 ▶</button>
+      <button id="btn-last" onclick="goStep(snapshots.length-1)">結束 ⏭</button>
+      <span id="step-info">步驟 ${stepIdx} / ${snapshots.length - 1}</span>
+    </div>
+    <div class="players-area">
+  `;
+
+  for (const p of players) {
+    const isActive = event && event.player === p.name;
+    const cardClass = isActive ? 'active' : '';
+
+    html += `<div class="player-card ${cardClass}">`;
+    html += `<div class="player-header">
+      <span class="player-name">${p.name}</span>
+      <span class="player-score">💰 ${p.score}</span>
+      <span class="player-model">${p.model}</span>
+      ${p.riichi ? '<span class="riichi-badge">立直</span>' : ''}
+    </div>`;
+
+    // 手牌
+    html += `<div class="hand-label">手牌 (${p.hand.length}張)</div>`;
+    html += `<div class="tiles-row">`;
+    for (const t of p.hand) {
+      const cls = (isActive && event.event === 'discard' && t === event.tile) ? 'just-discarded' : '';
+      html += makeTile(t, cls);
+    }
+    html += `</div>`;
+
+    // 副露
+    if (p.melds.length > 0) {
+      html += `<div class="hand-label">副露</div><div class="melds-row">`;
+      for (const m of p.melds) {
+        html += `<div class="meld"><span class="meld-label">${m.type}</span>`;
+        for (const t of m.tiles) html += makeTile(t);
+        html += `</div>`;
+      }
+      html += `</div>`;
+    }
+
+    // 棄牌
+    if (p.discards.length > 0) {
+      html += `<div class="discard-pile">`;
+      html += `<div class="hand-label">棄牌 (${p.discards.length}張)</div>`;
+      html += `<div class="discard-pile-tiles">`;
+      for (let i = 0; i < p.discards.length; i++) {
+        const isLast = i === p.discards.length - 1 && isActive && event.event === 'discard';
+        html += makeTile(p.discards[i], isLast ? 'just-discarded' : '');
+      }
+      html += `</div></div>`;
+    }
+
+    html += `</div>`; // player-card
+  }
+
+  html += `</div>`; // players-area
+  board.innerHTML = html;
+
+  // 更新按鈕狀態
+  document.getElementById('btn-first').disabled = stepIdx === 0;
+  document.getElementById('btn-prev').disabled = stepIdx === 0;
+  document.getElementById('btn-next').disabled = stepIdx >= snapshots.length - 1;
+  document.getElementById('btn-last').disabled = stepIdx >= snapshots.length - 1;
+}
+
+function renderEventList() {
+  const list = document.getElementById('event-list');
+  let html = '';
+  // 反向：最新在最上面
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    const isCurrent = (i === stepIdx - 1);
+    const typeClass = `ev-${ev.event}`;
+    let typeLabel = ev.event;
+    let detail = '';
+    let reasoning = '';
+
+    if (ev.event === 'discard') {
+      typeLabel = `${ev.player} 打牌`;
+      detail = `打出: ${ev.tile || '?'}`;
+      reasoning = ev.reasoning || '';
+    } else if (ev.event === 'other_action') {
+      typeLabel = `${ev.player} ${ev.action}`;
+      detail = `對 ${ev.discard_tile} 選擇 ${ev.action}`;
+      reasoning = ev.reasoning || '';
+    } else if (ev.event === 'round_analysis') {
+      typeLabel = `${ev.player} 分析`;
+      detail = ev.short_term_goal ? ev.short_term_goal.slice(0, 40) + '...' : '';
+    }
+
+    html += `<div class="event-item ${typeClass} ${isCurrent ? 'current' : ''}" id="ev-item-${i}" onclick="goStep(${i + 1})">
+      <div class="ev-type">${typeLabel}</div>
+      ${detail ? `<div class="ev-detail">${detail}</div>` : ''}
+      ${reasoning ? `<div class="ev-reasoning">${reasoning.slice(0, 80)}${reasoning.length > 80 ? '...' : ''}</div>` : ''}
+    </div>`;
+  }
+  list.innerHTML = html;
+}
+
+let snapshots = [];
+
+function goStep(idx) {
+  if (idx < 0 || idx >= snapshots.length) return;
+  stepIdx = idx;
+  renderBoard(snapshots[stepIdx]);
+  updateProgress();
+  // 高亮當前事件，用 id 定位（列表已反向）
+  document.querySelectorAll('.event-item').forEach(el => el.classList.remove('current'));
+  if (stepIdx > 0) {
+    const cur = document.getElementById(`ev-item-${stepIdx - 1}`);
+    if (cur) {
+      cur.classList.add('current');
+      cur.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+function updateProgress() {
+  const pct = snapshots.length > 1 ? (stepIdx / (snapshots.length - 1)) * 100 : 0;
+  document.getElementById('progress-fill').style.width = pct + '%';
+}
+
+function onSidebarHeightChange(val) {
+  document.getElementById('event-list').style.height = val + 'px';
+  document.getElementById('sidebar-height-val').textContent = val + 'px';
+}
+
+// ── 鍵盤控制 ──
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') goStep(stepIdx + 1);
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') goStep(stepIdx - 1);
+  if (e.key === 'Home') goStep(0);
+  if (e.key === 'End') goStep(snapshots.length - 1);
+});
+
+// ── 即時追蹤 ──
+let liveHandle = null;
+let liveTimer = null;
+let liveActive = false;
+let lastEventCount = 0;
+
+async function liveRefresh() {
+  if (!liveHandle) return;
+  try {
+    const file = await liveHandle.getFile();
+    const text = await file.text();
+    const lines = text.trim().split('\n');
+    const newEvents = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    if (newEvents.length !== lastEventCount) {
+      const wasAtEnd = stepIdx >= snapshots.length - 1;
+      lastEventCount = newEvents.length;
+      events = newEvents;
+      snapshots = buildSnapshots(events);
+      renderEventList();
+      if (wasAtEnd) {
+        goStep(snapshots.length - 1);
+      } else {
+        renderBoard(snapshots[stepIdx]);
+        updateProgress();
+      }
+      document.getElementById('live-status').innerHTML =
+        `<span class="dot"></span>上次更新 ${new Date().toLocaleTimeString()}`;
+    }
+  } catch (err) { console.warn('live refresh error', err); }
+}
+
+function toggleLive() {
+  const btn = document.getElementById('live-btn');
+  if (liveActive) {
+    clearInterval(liveTimer);
+    liveActive = false;
+    btn.textContent = '⏺ 即時追蹤';
+    btn.classList.remove('active');
+    document.getElementById('live-status').innerHTML = '';
+  } else {
+    liveActive = true;
+    btn.textContent = '⏹ 停止追蹤';
+    btn.classList.add('active');
+    document.getElementById('live-status').innerHTML = '<span class="dot"></span>監聽中...';
+    liveTimer = setInterval(liveRefresh, 2000);
+    liveRefresh();
+  }
+}
+
+// ── 載入檔案（優先用 File System Access API 以支援即時重讀）──
+document.getElementById('file-input').addEventListener('click', async e => {
+  if (typeof window.showOpenFilePicker !== 'function') return; // fallback to normal input
+  e.preventDefault();
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      types: [{ description: 'JSONL', accept: { 'application/jsonl': ['.jsonl'] } }]
+    });
+    liveHandle = handle;
+    const file = await handle.getFile();
+    document.getElementById('file-name').textContent = file.name;
+    const text = await file.text();
+    const lines = text.trim().split('\n');
+    events = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    lastEventCount = events.length;
+    snapshots = buildSnapshots(events);
+    renderEventList();
+    goStep(snapshots.length - 1);
+    document.getElementById('live-btn').style.display = '';
+  } catch (err) {
+    if (err.name !== 'AbortError') console.error(err);
+  }
+});
+
+// fallback：舊版瀏覽器用 change 事件（無法即時追蹤）
+document.getElementById('file-input').addEventListener('change', e => {
+  if (typeof window.showOpenFilePicker === 'function') return; // 已被 click 攔截
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('file-name').textContent = file.name;
+  liveHandle = null;
+  document.getElementById('live-btn').style.display = '';
+  document.getElementById('live-btn').title = '此瀏覽器不支援即時追蹤，請改用 Chrome';
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const lines = ev.target.result.trim().split('\n');
+    events = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    lastEventCount = events.length;
+    snapshots = buildSnapshots(events);
+    renderEventList();
+    goStep(snapshots.length - 1);
+  };
+  reader.readAsText(file, 'utf-8');
+});
+</script>
+</body>
+</html>

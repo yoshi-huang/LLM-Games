@@ -1,0 +1,13 @@
+{rule}
+
+以下是你的目標：{short_term_goals}
+
+你是{self_name}，以下是你的手牌：
+{hand}
+
+場上已打出的牌（剩餘張數）：
+{remaining_tiles}
+
+你要輸出一個完整的json結構，須包含以下鍵值
+"discard": str，從手牌中選擇一張丟棄
+"reasoning": str，幾句話解釋丟棄的理由

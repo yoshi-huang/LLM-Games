@@ -1,0 +1,15 @@
+{rule}
+
+以下是你的目標：{short_term_goals}
+
+你是{self_name}，以下是你的手牌：
+{hand}
+
+場上已打出的牌（剩餘張數）：
+{remaining_tiles}
+
+現在是{self_mover}的回合，他打出了{discard}
+
+你需要選擇一個動作，並輸出完整的 JSON 結構，須包含以下鍵值：
+"action": str，從可選動作中選擇一個
+"reasoning": str，幾句話解釋選擇的理由
