@@ -1,0 +1,31 @@
+{rule}
+
+你是 {self_name}，執{color}方。
+
+目前棋盤狀態（FEN）：
+{fen}
+
+這回合你走了：{last_move}
+對手上回合走了：{opponent_last_move}
+
+這回合你的思考過程：
+- 選棋子的理由：{piece_reasoning}
+- 選移動步的理由：{move_reasoning}
+
+請根據以上資訊：
+1. 分析對手目前的佈局意圖
+2. 預判對手接下來最可能的兩步棋（各說明移動的棋子、目標格、目的）
+3. 針對這兩步預判，說明你應如何應對
+4. 評估這回合自己的決策是否合理
+5. 制定短期目標（1~2句，具體說明攻守方向、要盯哪顆棋、要保護哪顆棋）
+
+輸出完整 JSON：
+{{
+  "opponent_analysis": "對手目前佈局意圖",
+  "opponent_prediction": [
+    {{"step": 1, "move": "預測移動，如 e7e5", "piece": "棋子名", "purpose": "目的說明", "counter": "我方應對"}},
+    {{"step": 2, "move": "預測移動", "piece": "棋子名", "purpose": "目的說明", "counter": "我方應對"}}
+  ],
+  "decision_review": "這回合決策的簡短評估",
+  "short_term_goal": "你的短期目標"
+}}

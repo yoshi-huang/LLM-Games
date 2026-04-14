@@ -1,0 +1,29 @@
+{rule}
+
+你是 {self_name}，執{color}方。
+
+棋盤視覺化（大寫=白方，小寫=黑方）：
+{board_visual}
+
+你的短期目標：{short_term_goals}
+
+上一回合記憶：
+{memory}
+
+威脅分析：
+{threat_info}
+
+你選擇了 {piece_square} 上的棋子（{piece_name}）。
+選擇這顆棋子的理由：{piece_reasoning}
+
+該棋子的合法移動步（格式：UCI  是否吃子  安全/危險）：
+{legal_moves}
+
+注意：標示 ⚠️危險 的格子，走過去後會被對方吃掉，除非吃子價值划算否則應避免。
+
+請選擇一個移動步，或選擇 "reselect" 重新選棋子。
+輸出完整 JSON：
+{{
+  "move": "UCI格式移動步，如 e2e4，或填 reselect",
+  "reasoning": "幾句話說明理由，包含為何選此步、是否考慮了危險格"
+}}

@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>西洋棋 LLM 對局回放</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; }
+
+  header { background: #16213e; padding: 8px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #0f3460; flex-wrap: wrap; height: 48px; }
+  header h1 { font-size: 1.1rem; color: #e94560; }
+  #file-input { background: #0f3460; color: #eee; border: 1px solid #e94560; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; }
+  #live-btn { background: #0f3460; color: #eee; border: 1px solid #4ade80; padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; }
+  #live-btn.active { background: #14532d; border-color: #4ade80; color: #4ade80; }
+  #live-status { font-size: 0.75rem; color: #888; }
+  #live-status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #4ade80; margin-right: 4px; animation: blink 1s infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  /* 整體：header 48px，剩餘全部給 main */
+  .main { display: grid; grid-template-columns: 1fr 340px; height: calc(100vh - 48px); overflow: hidden; }
+
+  /* ── 左側：棋盤區，不捲動，flex 緊湊排列 ── */
+  .board-area { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+
+  .step-nav { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .step-nav button { background: #0f3460; border: 1px solid #e94560; color: #eee; padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; }
+  .step-nav button:hover { background: #e94560; }
+  .step-nav button:disabled { opacity: 0.3; cursor: default; }
+  #step-info { color: #aaa; font-size: 0.8rem; }
+
+  /* 棋盤 + 側欄並排 */
+  .chess-container { display: flex; gap: 16px; align-items: flex-start; flex-shrink: 0; }
+
+  .chess-board-wrap { display: flex; flex-direction: column; }
+  .board-files { display: flex; padding-left: 22px; margin-bottom: 1px; }
+  .board-files span { width: 44px; text-align: center; font-size: 0.7rem; color: #666; }
+  .board-row { display: flex; align-items: center; }
+  .board-rank { width: 20px; text-align: center; font-size: 0.7rem; color: #666; flex-shrink: 0; }
+
+  .chess-square {
+    width: 44px; height: 44px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: default; position: relative;
+  }
+  .chess-square.light { background: #4a6741; }
+  .chess-square.dark  { background: #2d4a27; }
+  .chess-square.highlight-from  { background: #b8c026 !important; }
+  .chess-square.highlight-to    { background: #e8f040 !important; }
+  .chess-square.highlight-piece { background: #3aaa5c !important; }
+  .chess-square .sq-label { position: absolute; bottom: 1px; right: 2px; font-size: 0.5rem; color: rgba(255,255,255,0.35); pointer-events: none; }
+
+  /* 棋子：純文字顏色 */
+  .chess-square .piece {
+    font-size: 2.8rem; line-height: 1; position: relative; z-index: 1;
+  }
+  .chess-square .piece-white {
+    color: #ffffff;
+    text-shadow: 0 0 2px #000, 0 1px 3px rgba(0,0,0,0.9);
+  }
+  .chess-square .piece-black {
+    color: #111111;
+    text-shadow: 0 0 2px rgba(255,255,255,0.6), 0 1px 3px rgba(255,255,255,0.4);
+  }
+
+  /* 棋盤右側：移動歷史 + 事件說明 + 玩家卡 */
+  .board-side { display: flex; flex-direction: column; gap: 8px; min-width: 180px; max-width: 220px; }
+
+  /* 玩家資訊卡 */
+  .players-info { display: flex; gap: 8px; flex-shrink: 0; }
+  .player-card { background: #16213e; border: 2px solid #0f3460; border-radius: 8px; padding: 8px 12px; flex: 1; transition: border-color 0.3s; }
+  .player-card.active { border-color: #e94560; }
+  .player-name { font-weight: bold; color: #e94560; font-size: 0.85rem; }
+  .player-color { font-size: 0.75rem; color: #aaa; }
+  .player-model { font-size: 0.7rem; color: #888; margin-top: 2px; }
+  .player-goal { font-size: 0.7rem; color: #fb923c; margin-top: 4px; border-top: 1px solid #0f3460; padding-top: 4px; }
+  .player-prediction { font-size: 0.68rem; color: #60a5fa; margin-top: 3px; }
+  .pred-item { background: #0f3460; border-radius: 3px; padding: 1px 4px; margin-right: 2px; }
+  .player-review { font-size: 0.68rem; color: #888; margin-top: 3px; font-style: italic; }
+
+  /* 移動歷史 */
+  .move-history { background: #16213e; border-radius: 6px; padding: 6px 10px; }
+  .move-history-title { font-size: 0.75rem; color: #888; margin-bottom: 4px; }
+  .move-list { display: flex; flex-wrap: wrap; gap: 3px; max-height: 60px; overflow-y: auto; }
+  .move-item { font-size: 0.72rem; color: #ccc; background: #0f3460; padding: 1px 5px; border-radius: 3px; }
+  .move-item.current { background: #e94560; color: white; }
+
+  /* ── 右側：事件面板 ── */
+  .sidebar { background: #0d1117; border-left: 2px solid #0f3460; display: flex; flex-direction: column; overflow: hidden; }
+  .sidebar-header { padding: 10px 14px; background: #16213e; font-size: 0.85rem; color: #e94560; border-bottom: 1px solid #0f3460; flex-shrink: 0; }
+  .sidebar-controls { padding: 5px 10px; background: #16213e; border-bottom: 1px solid #0f3460; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .sidebar-controls label { font-size: 0.72rem; color: #888; white-space: nowrap; }
+  .sidebar-controls input[type=range] { flex: 1; accent-color: #e94560; cursor: pointer; }
+  .sidebar-controls span { font-size: 0.72rem; color: #aaa; white-space: nowrap; min-width: 32px; text-align: right; }
+  .event-list { overflow-y: auto; padding: 6px; flex: 1; }
+
+  .event-item { padding: 6px 8px; border-radius: 5px; margin-bottom: 5px; font-size: 0.78rem; cursor: pointer; border: 1px solid transparent; }
+  .event-item:hover { border-color: #0f3460; }
+  .event-item.current { background: #16213e; border-color: #e94560; }
+  .event-item .ev-type { font-weight: bold; margin-bottom: 2px; }
+  .event-item .ev-detail { color: #aaa; font-size: 0.72rem; }
+  .event-item .ev-reasoning { color: #888; font-size: 0.68rem; margin-top: 3px; font-style: italic; border-top: 1px solid #222; padding-top: 3px; }
+
+  .ev-select_piece .ev-type { color: #60a5fa; }
+  .ev-select_move  .ev-type { color: #4ade80; }
+  .ev-analyze      .ev-type { color: #fb923c; }
+
+  .progress-bar { height: 3px; background: #0f3460; flex-shrink: 0; }
+  .progress-fill { height: 100%; background: #e94560; transition: width 0.3s; }
+
+  .empty-state { text-align: center; padding: 40px 20px; color: #555; }
+  .empty-state .icon { font-size: 2.5rem; margin-bottom: 10px; }
+
+  .win-banner { background: linear-gradient(135deg, #1a1a00, #3a3a00); border: 2px solid #ffd700;
+    border-radius: 8px; padding: 10px; text-align: center; flex-shrink: 0; }
+  .win-banner h2 { color: #ffd700; font-size: 1rem; margin-bottom: 4px; }
+  .win-banner p { color: #aaa; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>♟ 西洋棋 LLM 對局回放</h1>
+  <input type="file" id="file-input" accept=".jsonl" />
+  <span id="file-name" style="color:#888;font-size:0.85rem;"></span>
+  <button id="live-btn" onclick="toggleLive()" style="display:none">⏺ 即時追蹤</button>
+  <span id="live-status"></span>
+</header>
+
+<div class="main">
+  <div class="board-area" id="board-area">
+    <div class="empty-state">
+      <div class="icon">♟</div>
+      <p>請載入 .jsonl 對局記錄檔</p>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-header">📋 事件記錄</div>
+    <div class="progress-bar"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+    <div class="event-list" id="event-list">
+      <div style="color:#555;padding:20px;text-align:center;">載入檔案後顯示</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── 棋子 Unicode ──
+const PIECE_UNICODE = {
+  'K':'♔','Q':'♕','R':'♖','B':'♗','N':'♘','P':'♙',  // 白方
+  'k':'♚','q':'♛','r':'♜','b':'♝','n':'♞','p':'♟',  // 黑方
+};
+const PIECE_NAMES_ZH = {
+  'K':'白王','Q':'白后','R':'白車','B':'白象','N':'白馬','P':'白兵',
+  'k':'黑王','q':'黑后','r':'黑車','b':'黑象','n':'黑馬','p':'黑兵',
+};
+
+// ── FEN 解析 ──
+function parseFEN(fen) {
+  // 回傳 8x8 陣列，[rank][file]，rank 0 = rank 8（黑方底線）
+  const board = Array.from({length:8}, () => Array(8).fill(null));
+  const piecePart = fen.split(' ')[0];
+  const ranks = piecePart.split('/');
+  for (let r = 0; r < 8; r++) {
+    let f = 0;
+    for (const ch of ranks[r]) {
+      if (/\d/.test(ch)) { f += parseInt(ch); }
+      else { board[r][f] = ch; f++; }
+    }
+  }
+  return board; // board[0] = rank 8
+}
+
+function fenTurn(fen) {
+  return fen.split(' ')[1] === 'w' ? 'white' : 'black';
+}
+
+// UCI 格式解析
+function parseUCI(uci) {
+  if (!uci || uci === 'reselect' || uci === '（無）') return null;
+  const from = uci.slice(0, 2);
+  const to   = uci.slice(2, 4);
+  return { from, to };
+}
+
+function squareToRC(sq) {
+  // e.g. "e2" -> {r: 6, f: 4}  (r=0 is rank8)
+  const file = sq.charCodeAt(0) - 97; // a=0
+  const rank = parseInt(sq[1]) - 1;   // 1=0 in array index from bottom
+  return { r: 7 - rank, f: file };
+}
+
+// ── 棋盤渲染 ──
+function renderChessBoard(boardArr, highlightFrom, highlightTo, highlightPiece) {
+  const fromRC = highlightFrom ? squareToRC(highlightFrom) : null;
+  const toRC   = highlightTo   ? squareToRC(highlightTo)   : null;
+  const pieceRC = highlightPiece ? squareToRC(highlightPiece) : null;
+
+  let html = '<div class="chess-board-wrap">';
+  // 欄標籤
+  html += '<div class="board-files">';
+  for (const f of ['a','b','c','d','e','f','g','h'])
+    html += `<span>${f}</span>`;
+  html += '</div>';
+
+  for (let r = 0; r < 8; r++) {
+    html += '<div class="board-row">';
+    html += `<div class="board-rank">${8 - r}</div>`;
+    for (let f = 0; f < 8; f++) {
+      const isLight = (r + f) % 2 === 0;
+      let cls = isLight ? 'light' : 'dark';
+      if (fromRC  && fromRC.r  === r && fromRC.f  === f) cls += ' highlight-from';
+      if (toRC    && toRC.r    === r && toRC.f    === f) cls += ' highlight-to';
+      if (pieceRC && pieceRC.r === r && pieceRC.f === f) cls += ' highlight-piece';
+
+      const piece = boardArr[r][f];
+      const isWhitePiece = piece && piece === piece.toUpperCase();
+      const pieceClass = piece ? (isWhitePiece ? 'piece piece-white' : 'piece piece-black') : '';
+      const symbol = piece ? `<span class="${pieceClass}">${PIECE_UNICODE[piece] || piece}</span>` : '';
+      const sqName = String.fromCharCode(97 + f) + (8 - r);
+      html += `<div class="chess-square ${cls}" title="${sqName}${piece ? ' ' + (PIECE_NAMES_ZH[piece]||piece) : ''}">`;
+      html += symbol;
+      html += `<span class="sq-label">${sqName}</span>`;
+      html += '</div>';
+    }
+    html += '</div>'; // board-row
+  }
+  html += '</div>'; // chess-board-wrap
+  return html;
+}
+
+// ── 狀態機 ──
+let events = [];
+let snapshots = [];
+let stepIdx = 0;
+
+function buildSnapshots(events) {
+  const snaps = [];
+  // 初始狀態
+  const initFEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const state = {
+    fen: initFEN,
+    moveHistory: [],       // UCI list
+    players: {
+      White: { name: 'White', color: '白', model: '', goal: '控制中心，盡快出動輕子', prediction: [], review: '' },
+      Black: { name: 'Black', color: '黑', model: '', goal: '控制中心，盡快出動輕子', prediction: [], review: '' },
+    },
+    activeTurn: 'White',
+    lastMove: null,        // UCI
+    selectedPiece: null,   // square name
+  };
+
+  // 從事件中取 model
+  for (const ev of events) {
+    if (ev.model && ev.player && state.players[ev.player]) {
+      state.players[ev.player].model = ev.model;
+    }
+  }
+
+  snaps.push({ state: deepClone(state), event: null, eventIdx: -1 });
+
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+
+    if (ev.event === 'select_piece') {
+      state.activeTurn = ev.player;
+      state.selectedPiece = ev.piece_sq || null;
+      if (ev.fen) state.fen = ev.fen;
+    } else if (ev.event === 'select_move') {
+      state.activeTurn = ev.player;
+      state.selectedPiece = ev.piece_sq || null;
+      if (ev.move && ev.move !== 'reselect') {
+        state.lastMove = ev.move;
+        state.moveHistory.push(ev.move);
+      }
+      if (ev.fen) state.fen = ev.fen;
+    } else if (ev.event === 'analyze') {
+      if (ev.player && state.players[ev.player]) {
+        // 優先從 parsed 取，fallback 從 new_memory 取
+        let goal = (ev.parsed || {}).short_term_goal;
+        let prediction = (ev.parsed || {}).opponent_prediction || [];
+        let review = (ev.parsed || {}).decision_review || '';
+        if (!goal && ev.new_memory) {
+          try {
+            const m = JSON.parse(ev.new_memory);
+            goal = m.short_term_goal;
+            prediction = m.opponent_prediction || [];
+            review = m.decision_review || '';
+          } catch(e) {}
+        }
+        if (goal) state.players[ev.player].goal = typeof goal === 'string' ? goal : JSON.stringify(goal);
+        state.players[ev.player].prediction = prediction;
+        state.players[ev.player].review = review;
+      }
+      if (ev.fen) state.fen = ev.fen;
+      state.selectedPiece = null;
+    }
+
+    if (ev.model && ev.player && state.players[ev.player]) {
+      state.players[ev.player].model = ev.model;
+    }
+
+    snaps.push({ state: deepClone(state), event: ev, eventIdx: i });
+  }
+
+  return snaps;
+}
+
+function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+// ── 渲染主畫面 ──
+function renderBoard(snapshot) {
+  const area = document.getElementById('board-area');
+  if (!snapshot) return;
+
+  const { state, event } = snapshot;
+  const boardArr = parseFEN(state.fen);
+
+  // 高亮：from/to 來自 lastMove，selectedPiece 來自 select_piece
+  let hlFrom = null, hlTo = null, hlPiece = null;
+  if (event && event.event === 'select_piece') {
+    hlPiece = state.selectedPiece;
+  } else if (event && event.event === 'select_move' && state.lastMove) {
+    const m = parseUCI(state.lastMove);
+    if (m) { hlFrom = m.from; hlTo = m.to; }
+  }
+
+  let html = '';
+
+  // 步驟導航
+  html += `<div class="step-nav">
+    <button id="btn-first" onclick="goStep(0)">⏮ 開始</button>
+    <button id="btn-prev"  onclick="goStep(stepIdx-1)">◀ 上一步</button>
+    <button id="btn-next"  onclick="goStep(stepIdx+1)">下一步 ▶</button>
+    <button id="btn-last"  onclick="goStep(snapshots.length-1)">結束 ⏭</button>
+    <span id="step-info">步驟 ${stepIdx} / ${snapshots.length - 1}</span>
+  </div>`;
+
+  // 棋盤 + 移動歷史
+  html += '<div class="chess-container">';
+  html += renderChessBoard(boardArr, hlFrom, hlTo, hlPiece);
+
+  // 移動歷史
+  html += '<div class="board-side">';
+  html += '<div class="move-history"><div class="move-history-title">移動歷史</div><div class="move-list">';
+  state.moveHistory.forEach((m, idx) => {
+    const isCur = idx === state.moveHistory.length - 1 && event && event.event === 'select_move';
+    html += `<span class="move-item ${isCur ? 'current' : ''}">${Math.floor(idx/2)+1}${idx%2===0?'.':'..'}${m}</span>`;
+  });
+  if (!state.moveHistory.length) html += '<span style="color:#555;font-size:0.75rem;">尚無移動</span>';
+  html += '</div></div>';
+
+  // 當前事件說明
+  if (event) {
+    let evDesc = '';
+    if (event.event === 'select_piece') evDesc = `${event.player} 選棋子：${event.piece_sq || '?'}`;
+    else if (event.event === 'select_move') evDesc = `${event.player} 走棋：${event.move || '?'}`;
+    else if (event.event === 'analyze') evDesc = `${event.player} 書寫記憶`;
+    if (evDesc) html += `<div style="background:#16213e;border-radius:8px;padding:8px 12px;font-size:0.82rem;color:#ccc;">${evDesc}</div>`;
+  }
+  html += '</div>'; // 右側欄
+  html += '</div>'; // chess-container
+
+  html += '<div class="players-info">';
+  for (const [pname, p] of Object.entries(state.players)) {
+    const isActive = event && event.player === pname;
+    let predHtml = '';
+    if (p.prediction && p.prediction.length) {
+      predHtml = '<div class="player-prediction">預判：' +
+        p.prediction.map(pr =>
+          `<span class="pred-item">步${pr.step} ${pr.piece||''}→${pr.move||'?'}</span>`
+        ).join(' ') + '</div>';
+    }
+    const reviewHtml = p.review
+      ? `<div class="player-review">回顧：${p.review.slice(0,60)}${p.review.length>60?'...':''}</div>`
+      : '';
+    html += `<div class="player-card ${isActive ? 'active' : ''}">
+      <div class="player-name">${pname} ${p.color === '白' ? '♔' : '♚'} <span class="player-model">${p.model||''}</span></div>
+      <div class="player-goal">目標：${p.goal}</div>
+      ${predHtml}${reviewHtml}
+    </div>`;
+  }
+  html += '</div>';
+
+  area.innerHTML = html;
+
+  document.getElementById('btn-first').disabled = stepIdx === 0;
+  document.getElementById('btn-prev').disabled  = stepIdx === 0;
+  document.getElementById('btn-next').disabled  = stepIdx >= snapshots.length - 1;
+  document.getElementById('btn-last').disabled  = stepIdx >= snapshots.length - 1;
+}
+
+function renderEventList() {
+  const list = document.getElementById('event-list');
+  let html = '';
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    const isCurrent = (i === stepIdx - 1);
+    const typeClass = `ev-${ev.event}`;
+    let typeLabel = ev.event;
+    let detail = '';
+    let reasoning = '';
+
+    if (ev.event === 'select_piece') {
+      typeLabel = `${ev.player} 選棋子`;
+      detail = `選擇：${ev.piece_sq || '?'}`;
+      reasoning = (ev.parsed || {}).reasoning || '';
+    } else if (ev.event === 'select_move') {
+      typeLabel = `${ev.player} 走棋`;
+      detail = `移動：${ev.move || '?'}`;
+      reasoning = (ev.parsed || {}).reasoning || '';
+    } else if (ev.event === 'analyze') {
+      typeLabel = `${ev.player} 書寫記憶`;
+      const p = ev.parsed || {};
+      const goal = p.short_term_goal || '';
+      const review = p.decision_review || '';
+      const preds = p.opponent_prediction || [];
+      detail = goal ? (typeof goal === 'string' ? goal : JSON.stringify(goal)).slice(0, 50) + '...' : '';
+      reasoning = [
+        review ? `回顧：${review.slice(0,60)}` : '',
+        preds.length ? '預判：' + preds.map(pr => `步${pr.step}→${pr.move||'?'}`).join(' ') : '',
+      ].filter(Boolean).join('　');
+    }
+
+    html += `<div class="event-item ${typeClass} ${isCurrent ? 'current' : ''}" id="ev-item-${i}" onclick="goStep(${i + 1})">
+      <div class="ev-type">${typeLabel}</div>
+      ${detail    ? `<div class="ev-detail">${detail}</div>` : ''}
+      ${reasoning ? `<div class="ev-reasoning">${reasoning.slice(0,80)}${reasoning.length>80?'...':''}</div>` : ''}
+    </div>`;
+  }
+  list.innerHTML = html || '<div style="color:#555;padding:20px;text-align:center;">無事件</div>';
+}
+
+function goStep(idx) {
+  if (idx < 0 || idx >= snapshots.length) return;
+  stepIdx = idx;
+  renderBoard(snapshots[stepIdx]);
+  updateProgress();
+  document.querySelectorAll('.event-item').forEach(el => el.classList.remove('current'));
+  if (stepIdx > 0) {
+    const cur = document.getElementById(`ev-item-${stepIdx - 1}`);
+    if (cur) { cur.classList.add('current'); cur.scrollIntoView({ block: 'nearest' }); }
+  }
+}
+
+function updateProgress() {
+  const pct = snapshots.length > 1 ? (stepIdx / (snapshots.length - 1)) * 100 : 0;
+  document.getElementById('progress-fill').style.width = pct + '%';
+}
+
+
+// ── 鍵盤控制 ──
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') goStep(stepIdx + 1);
+  if (e.key === 'ArrowLeft'  || e.key === 'ArrowUp')   goStep(stepIdx - 1);
+  if (e.key === 'Home') goStep(0);
+  if (e.key === 'End')  goStep(snapshots.length - 1);
+});
+
+// ── 即時追蹤 ──
+let liveHandle = null, liveTimer = null, liveActive = false, lastEventCount = 0;
+
+async function liveRefresh() {
+  if (!liveHandle) return;
+  try {
+    const file = await liveHandle.getFile();
+    const text = await file.text();
+    const newEvents = text.trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    if (newEvents.length !== lastEventCount) {
+      const wasAtEnd = stepIdx >= snapshots.length - 1;
+      lastEventCount = newEvents.length;
+      events = newEvents;
+      snapshots = buildSnapshots(events);
+      renderEventList();
+      wasAtEnd ? goStep(snapshots.length - 1) : (renderBoard(snapshots[stepIdx]), updateProgress());
+      document.getElementById('live-status').innerHTML = `<span class="dot"></span>上次更新 ${new Date().toLocaleTimeString()}`;
+    }
+  } catch (err) { console.warn('live refresh error', err); }
+}
+
+function toggleLive() {
+  const btn = document.getElementById('live-btn');
+  if (liveActive) {
+    clearInterval(liveTimer); liveActive = false;
+    btn.textContent = '⏺ 即時追蹤'; btn.classList.remove('active');
+    document.getElementById('live-status').innerHTML = '';
+  } else {
+    liveActive = true;
+    btn.textContent = '⏹ 停止追蹤'; btn.classList.add('active');
+    document.getElementById('live-status').innerHTML = '<span class="dot"></span>監聽中...';
+    liveTimer = setInterval(liveRefresh, 2000);
+    liveRefresh();
+  }
+}
+
+// ── 載入檔案 ──
+function loadText(text, filename) {
+  document.getElementById('file-name').textContent = filename;
+  events = text.trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  lastEventCount = events.length;
+  snapshots = buildSnapshots(events);
+  renderEventList();
+  goStep(snapshots.length - 1);
+  document.getElementById('live-btn').style.display = '';
+}
+
+document.getElementById('file-input').addEventListener('click', async e => {
+  if (typeof window.showOpenFilePicker !== 'function') return;
+  e.preventDefault();
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      types: [{ description: 'JSONL', accept: { 'application/jsonl': ['.jsonl'] } }]
+    });
+    liveHandle = handle;
+    const file = await handle.getFile();
+    loadText(await file.text(), file.name);
+  } catch (err) { if (err.name !== 'AbortError') console.error(err); }
+});
+
+document.getElementById('file-input').addEventListener('change', e => {
+  if (typeof window.showOpenFilePicker === 'function') return;
+  const file = e.target.files[0];
+  if (!file) return;
+  liveHandle = null;
+  const reader = new FileReader();
+  reader.onload = ev => loadText(ev.target.result, file.name);
+  reader.readAsText(file, 'utf-8');
+});
+</script>
+</body>
+</html>
